@@ -211,7 +211,7 @@ export function NestedSidebar(
   const worktreesStore = useMemo(() => createKeyedStore<GitWorktree>(new Map(), sameGitWorktree), []);
   const [worktrees, setWorktrees] = useState<ReadonlyMap<string, GitWorktree>>(() => new Map());
   const {
-    projects, byRoot, agentRefs, agentProviders, workspaceRefs, agentWorkspace, agentParent, workspaceProject,
+    projects, backgroundOnlyProjects, byRoot, agentRefs, agentProviders, workspaceRefs, agentWorkspace, agentParent, workspaceProject,
     tree: originalTree, creationGroups, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds,
   } = useTreeData(ownHost, worktrees, sortNeeds([settings.sortMode, settings.projectSortMode]).creationGroups);
   const savedCollapse = useSidebarCollapse(settings.defaultCollapseSubagents, agentWorkspace);
@@ -327,14 +327,15 @@ export function NestedSidebar(
   const chatProjectStore = useKeyedStore(chatKeys);
   const isChatProject = useCallback((key: string) => chatKeys.has(key), [chatKeys]);
   const hiddenGeneral = settings.showGeneral ? undefined : chatKeys;
+  const hiddenBackground = settings.hideBackgroundOnlyProjects ? backgroundOnlyProjects : undefined;
   const hiddenKeys = useMemo(() => hiddenKeySet(order.hidden), [order.hidden]);
   // A hidden project exposes only its individual pins. Its other workspaces stay out of their subtrees.
   const tree = useMemo(() => {
     if (!settings.nestSameProjectDispatches) return flatTree;
-    const visible = new Set(visibleProjectBlocks(flatTree, projectRefs, hiddenKeys, hiddenGeneral)
+    const visible = new Set(visibleProjectBlocks(flatTree, projectRefs, hiddenKeys, hiddenGeneral, hiddenBackground)
       .map(block => block.projectKey));
     return nestWorkspaceDispatches(flatTree, levelPinOrder, sidebarPins, visible);
-  }, [settings.nestSameProjectDispatches, flatTree, projectRefs, hiddenKeys, hiddenGeneral, levelPinOrder, sidebarPins]);
+  }, [settings.nestSameProjectDispatches, flatTree, projectRefs, hiddenKeys, hiddenGeneral, hiddenBackground, levelPinOrder, sidebarPins]);
   const {
     agentStatus, activeTurns, subagentCandidates, descendantSummary, unreadAgents, summaryStore, workspaceStatus, native, agentBuckets,
     backgroundWorkAgentsStore, backgroundWorkMap, agentClosed, agentDetails, archiveBranches, archiveStore,
@@ -459,7 +460,7 @@ export function NestedSidebar(
   const forest = useMemo(() => {
     // Hidden from this sidebar (project.hide): by host and id, since ids can repeat across hosts.
     // With General turned off its folder's project is left out, like a hidden project.
-    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys, hiddenGeneral);
+    const shown = visibleProjectBlocks(allBlocks, projectRefs, hiddenKeys, hiddenGeneral, hiddenBackground);
     // Projects follow saved manual order (or activity/prompt order when selected); sessions inside follow `settings.sortMode`.
     const manualOrdered = unsavedLast(
       applyOrder(shown, savedOrder, (b) => rootOf(b.projectKey), "last"),
@@ -477,7 +478,7 @@ export function NestedSidebar(
       : ordered;
     previousForest.current = reuseProjectList(previousForest.current, next);
     return previousForest.current;
-  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hostIds, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, hiddenGeneral, pinnedProjects]);
+  }, [allBlocks, projectRefs, hiddenKeys, savedOrder, rootOf, sortBlock, movedPins, hostSections, hostIds, hostOf, settings.projectSortMode, nodeMeta, chatOrderKeys, hiddenGeneral, hiddenBackground, pinnedProjects]);
 
   // Search and focus must be able to follow a visible pin even when its original
   // project is hidden. Do not expose the other rows of that project.

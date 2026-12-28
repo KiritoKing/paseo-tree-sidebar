@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+import { visibleProjectBlocks, hiddenKeySet } from "../client/sidebar-visibility.ts";
+import { sidebarSettingsSchema } from "../shared/sidebar-settings.ts";
 import { createKeyedStore } from "../client/keyed-store.ts";
 import * as perf from "../shared/sidebar-perf.ts";
 import * as status from "../shared/session-status.ts";
@@ -137,7 +139,7 @@ test("one status pass separates active turns from per-host subagent lookups", ()
   assert.deepEqual([...result.subagentCandidates.get("remote")], ["a"]);
 });
 
-test("workspaces without a project group into per-host synthetic no-project blocks", () => {
+function workspaceFixture() {
   const { react, mount } = createReact();
   const ref = (key: string, hostId = "local") => ({ key, hostId, id: key });
   const localOrphan = ref("orphan-local", "local");
@@ -196,7 +198,12 @@ test("workspaces without a project group into per-host synthetic no-project bloc
       "../tree/context": { ROOT: "-" },
     },
   });
-  const data = mount(() => useTreeData("local", new Map(), false), null).tree();
+  const harness = mount(() => useTreeData("local", new Map(), false), null);
+  return { harness, rows, ref };
+}
+
+test("workspaces without a project group into per-host synthetic no-project blocks", () => {
+  const data = workspaceFixture().harness.tree();
   assert.equal(data.workspaceProject.get("orphan-local"), trees.noProjectKey("local"));
   assert.equal(data.workspaceProject.get("orphan-remote"), trees.noProjectKey("remote"));
   assert.equal(data.workspaceProject.get("owned"), "proj");
@@ -207,4 +214,39 @@ test("workspaces without a project group into per-host synthetic no-project bloc
   assert.deepEqual(data.tree[0].roots.map((n: { key: string; agentKey: string | null }) => [n.key, n.agentKey]), [["orphan-local", "chat-orphan"]]);
   assert.deepEqual(data.tree[1].idle.map((n: { key: string }) => n.key), ["orphan-remote"]);
   assert.deepEqual(data.tree[2].idle.map((n: { key: string }) => n.key), ["owned"]);
+});
+
+test("background-only projects disappear independently of manual hiding", () => {
+  const { harness, rows, ref } = workspaceFixture();
+  const project = (key: string, host?: string) => ({ ...ref(key, host), kind: "project" as const });
+  const workspace = (key: string, host?: string) => ({ ...ref(key, host), kind: "workspace" as const });
+  const local = project("local/tools");
+  const remote = { ...project("remote/tools", "remote"), id: local.id };
+  const mixed = project("proj");
+  const empty = project("empty");
+  const projects = [local, remote, mixed, empty];
+  const refs = new Map(projects.map(p => [p.key, p]));
+  const blocks = projects.map(p => ({ projectKey: p.key }));
+  const background = { ...rows[2]!, ref: workspace("bot"), project: local, background: true };
+  rows.push(background, { ...background, ref: workspace("other"), project: mixed },
+    { ...rows[0]!, ref: workspace("orphan"), background: true },
+    { ...background, ref: workspace("archiving"), project: empty, archivingAt: "2026-12-20T00:00:00Z" },
+    { ...background, ref: workspace("remote/ws", "remote"), project: remote, background: false });
+  const data = harness.update(null);
+  assert.deepEqual([...data.backgroundOnlyProjects], [local.key]);
+  assert.equal(data.workspaceRefs.has("bot"), false);
+  assert.equal(data.workspaceRefs.has("orphan"), false);
+  const shown = (settings: unknown) => visibleProjectBlocks(blocks, refs, new Set(), undefined,
+    sidebarSettingsSchema.parse(settings).hideBackgroundOnlyProjects ? data.backgroundOnlyProjects : undefined);
+  assert.deepEqual(shown({}), blocks.slice(1));
+  assert.deepEqual(shown({ hideBackgroundOnlyProjects: false }), blocks);
+
+  rows.push({ ...background, ref: workspace("interactive"), background: false });
+  const restored = harness.update(null).backgroundOnlyProjects;
+  assert.equal(restored.size, 0);
+  assert.deepEqual(visibleProjectBlocks(blocks, refs, new Set(), undefined, restored), blocks);
+  const manual = hiddenKeySet([{ hostId: local.hostId, projectId: local.id }]);
+  assert.deepEqual(visibleProjectBlocks(blocks, refs, manual, undefined, restored), blocks.slice(1));
+  rows.pop();
+  assert.deepEqual([...harness.update(null).backgroundOnlyProjects], [local.key]);
 });

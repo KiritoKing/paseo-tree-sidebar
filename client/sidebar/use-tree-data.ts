@@ -29,6 +29,7 @@ function compareAgents(a: PluginAgentSnapshot, b: PluginAgentSnapshot) {
 // Agent keys include the provider so dispatch shortcuts need no extra host subscription.
 // Keep the directory last because it can itself contain STRUCT_SEP.
 function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Group<R>[], kind: "agent" | "workspace") {
+  const backgroundProjects = new Set<string>();
   const providers = new Map<string, string>();
   const owners = new Map<string, string>();
   const parents = new Map<string, string | null>();
@@ -36,6 +37,12 @@ function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Grou
   const dirs: Array<{ readonly key: string; readonly hostId: string; readonly dir: string }> = [];
   for (const { key, items } of groups) {
     const first = key.indexOf(STRUCT_SEP);
+    // Background groups carry just the host-scoped project key. Never index their
+    // workspace refs, parents or directories as visible tree data.
+    if (kind === "workspace" && first < 0) {
+      if (key) backgroundProjects.add(key);
+      continue;
+    }
     const second = key.indexOf(STRUCT_SEP, first + 1);
     if (first < 0 || second < 0) continue;
     const owner = key.slice(0, first);
@@ -53,7 +60,7 @@ function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Grou
       if (dir) dirs.push({ key: ref.key, hostId: ref.hostId, dir });
     }
   }
-  return { owners, parents, refs, dirs, providers };
+  return { owners, parents, refs, dirs, providers, backgroundProjects };
 }
 
 export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<string, GitWorktree>, groupCreation: boolean) {
@@ -69,8 +76,9 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
     : { where: visibleAgent, orderBy: compareAgents });
   const creationGroups = grouped(created) ? created : NO_CREATION_GROUPS;
   const workspacesStructure = useWorkspaces({
-    where: inTree,
-    groupBy: (w) => `${w.project?.key ?? ""}${STRUCT_SEP}${w.parentAgent?.key ?? ROOT}${STRUCT_SEP}${w.directory}`,
+    where: (w) => !w.archivingAt && (!w.background || !!w.project),
+    groupBy: (w) => w.background ? w.project!.key
+      : `${w.project?.key ?? ""}${STRUCT_SEP}${w.parentAgent?.key ?? ROOT}${STRUCT_SEP}${w.directory}`,
   });
   const agentsStructure = useAgents({
     where: visibleAgent,
@@ -82,7 +90,7 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
 
   // Chat-only changes must not restart the workspace layout scan.
   const {
-    owners: rawWorkspaceProject, parents: workspaceParentAgent, refs: workspaceRefs, dirs: workspaceDirs,
+    owners: rawWorkspaceProject, backgroundProjects, parents: workspaceParentAgent, refs: workspaceRefs, dirs: workspaceDirs,
   } = useMemo(() => indexStructure(workspacesStructure, "workspace"), [workspacesStructure]);
   const {
     owners: agentWorkspace, parents: agentParent, refs: agentRefs, dirs: agentCwds, providers: agentProviders,
@@ -126,6 +134,14 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
     for (const [ws, pr] of rawWorkspaceProject) owners.set(ws, projectAlias.get(pr) ?? pr);
     return owners;
   }, [rawWorkspaceProject, projectAlias]);
+  const backgroundOnlyProjects = useMemo(() => {
+    // Resolve linked checkouts before subtracting foreground owners. A foreground
+    // workspace still counts when idle, pinned elsewhere or filtered out by search.
+    const keys = new Set<string>();
+    for (const key of backgroundProjects) keys.add(projectAlias.get(key) ?? key);
+    if (keys.size) for (const key of workspaceProject.values()) keys.delete(key);
+    return keys;
+  }, [backgroundProjects, projectAlias, workspaceProject]);
   // Paseo may refresh createdAt on resume. Keep each workspace's first visible root
   // while it is still a root there. Never derive ownership from pins or active tabs.
   const committed = useRef<{ keys: readonly string[]; primary: ReadonlyMap<string, string> } | null>(null);
@@ -179,7 +195,7 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
   }, false), [workspaceOrder, agentKeys, workspaceProject, workspaceParentAgent, agentWorkspace, agentParent]);
 
   return {
-    projects, byRoot, agentRefs, agentProviders, workspaceRefs, agentWorkspace, agentParent, workspaceProject,
+    projects, backgroundOnlyProjects, byRoot, agentRefs, agentProviders, workspaceRefs, agentWorkspace, agentParent, workspaceProject,
     tree, creationGroups, agentCwds, workspaceDirs, projectAlias, ownHostCwds, ownEntityCwds,
   };
 }

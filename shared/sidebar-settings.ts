@@ -119,6 +119,7 @@ export const sidebarSettingsSchema = z.object({
   hostIcons: z.record(z.string(), hostIcon.catch("Server")).default({}).catch({}),
   showPinnedSection: z.boolean().default(true).catch(true),
   /** The General project for chats outside any project (~/.paseo-chat). Off: not shown, folder not created. */
+  hideBackgroundOnlyProjects: z.boolean().default(true).catch(true),
   showGeneral: z.boolean().default(true).catch(true),
   nestSameProjectDispatches: z.boolean().default(true).catch(true),
   showRunningItems: z.boolean().default(true).catch(true),

@@ -21,9 +21,11 @@ export function visibleProjectBlocks<B extends { projectKey: string }>(
   projectRefs: ReadonlyMap<string, { hostId: string; id: string }>,
   hiddenKeys: ReadonlySet<string>,
   hiddenGeneral?: ReadonlyMap<string, boolean>,
+  hiddenBackground?: ReadonlySet<string>,
 ): B[] {
   return blocks.filter((b) => {
     if (isNoProjectKey(b.projectKey)) return true;
+    if (hiddenBackground?.has(b.projectKey)) return false;
     const ref = projectRefs.get(b.projectKey);
     return ref !== undefined && !hiddenGeneral?.has(b.projectKey) && !isHiddenProject(ref, hiddenKeys);
   });

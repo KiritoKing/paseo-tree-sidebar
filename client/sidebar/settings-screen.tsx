@@ -566,6 +566,11 @@ export function SidebarSettingsScreen(props: PluginSurfaceProps) {
                   </View>
                 ) : null}
                 <SettingsSwitch
+                  label={t("hideBackgroundOnlyProjects")}
+                  hint={t("hideBackgroundOnlyProjectsHint")}
+                  {...control("hideBackgroundOnlyProjects")}
+                />
+                <SettingsSwitch
                   label={t("showGeneral")}
                   hint={t("showGeneralHint")}
                   {...control("showGeneral")}
