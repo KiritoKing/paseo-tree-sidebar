@@ -63,6 +63,8 @@ export interface SidebarChannelInput {
   /** Every project order key where the sidebar puts it now, hidden ones included. */
   readonly baseOrder: readonly string[];
   readonly hiddenRoots: ReadonlySet<string>;
+  /** Project reference keys hidden by the background-only setting. */
+  readonly hiddenBackground?: ReadonlySet<string>;
   readonly pinnedProjectRoots: ReadonlySet<string>;
   saveProjectOrder(order: readonly string[]): void;
   moveProjectPin(key: string, neighbor: string, after: boolean): void;
@@ -108,8 +110,8 @@ export function createSidebarChannels(input: SidebarChannelInput): SidebarChanne
   const pinnedHosts = new Set(input.pinnedHosts);
   const projectPinned = (projectKey: string) => input.pinnedProjectRoots.has(input.rootOf(projectKey));
   // Pinned and hidden projects keep their manual slots, so unpinning returns a project to its place.
-  const fixedRoots = input.pinnedProjectRoots.size
-    ? new Set([...input.hiddenRoots, ...input.pinnedProjectRoots]) : input.hiddenRoots;
+  const fixedRoots = new Set([...input.hiddenRoots, ...input.pinnedProjectRoots]);
+  for (const key of input.hiddenBackground ?? []) fixedRoots.add(input.rootOf(key));
 
   const hostChannel = (band: Band): DragChannel | null => {
     if (band === "pinned") {

@@ -198,6 +198,65 @@ test("Move up and Move down stay within the pinned or unpinned projects", () => 
   assert.equal(dragSetup({ canDragProjects: false }).channels.canMove(normalGroup), false);
 });
 
+for (const hostSections of [false, true]) {
+  for (const action of ["drag", "Move up", "Move down"] as const) {
+    test(`automatically hidden projects retain their manual slots on ${action} (host sections: ${hostSections})`, () => {
+      const refs = [
+        { key: "a", hostId: "local", id: "a" },
+        { key: "b", hostId: "local", id: "b" },
+        { key: "c", hostId: "local", id: "c" },
+        { key: "remote-b", hostId: "remote", id: "b" },
+      ];
+      const projects = new Map(refs.map(ref => [ref.key, ref]));
+      const rootOf = (key: string) => {
+        const ref = projects.get(key)!;
+        return order.projectOrderKey(ref.hostId, "/" + ref.id);
+      };
+      const hostOf = (key: string) => hostSections ? projects.get(key)!.hostId : null;
+      const all = refs.map(ref => ({ projectKey: ref.key }));
+      const baseOrder = (hostSections ? ["a", "remote-b", "b", "c"] : ["a", "b", "c", "remote-b"]).map(rootOf);
+      const manual = visibility.hiddenKeySet([]);
+      const hiddenBackground = new Set(["b"]);
+      const shown = visibility.visibleProjectBlocks(all, projects, manual, undefined, hiddenBackground);
+      assert.deepEqual(shown.map(b => b.projectKey), ["a", "c", "remote-b"]);
+      const { input, writes } = channelInput({
+        blocks: shown, hostOf, rootOf, baseOrder, hiddenRoots: new Set(), hiddenBackground,
+      });
+      const channels = createSidebarChannels(input);
+      const group = projectBandGroup(hostOf("a"), false);
+      if (action === "drag") {
+        const harness = mountDrag(channels.resolveChannel);
+        harness.layout(group, shown.filter(b => hostOf(b.projectKey) === hostOf("a")).map(b => b.projectKey));
+        assert.equal(harness.drop(group, "c", -35), true);
+      } else if (action === "Move up") {
+        channels.moveItem(group, "c", -1);
+      } else {
+        channels.moveItem(group, "a", 1);
+      }
+      const expectedKeys = hostSections ? ["c", "remote-b", "b", "a"] : ["c", "b", "a", "remote-b"];
+      const expected = expectedKeys.map(rootOf);
+      assert.deepEqual(writes, [["saveProjectOrder", expected]]);
+
+      // Opening a foreground workspace restores the header to its saved slot.
+      const restored = visibility.visibleProjectBlocks(all, projects, manual, undefined, new Set());
+      assert.deepEqual(order.applyOrder(restored, expected, b => rootOf(b.projectKey)).map(b => b.projectKey),
+        expectedKeys);
+      assert.equal(manual.size, 0);
+    });
+  }
+}
+
+test("background-only projects can be moved normally when automatic hiding is disabled", () => {
+  const projectKeys = ["a", "b", "c"];
+  const blocks = projectKeys.map(projectKey => ({ projectKey }));
+  const { input, writes } = channelInput({
+    blocks, baseOrder: projectKeys, hiddenBackground: undefined,
+  });
+  const channels = createSidebarChannels(input);
+  channels.moveItem(projectBandGroup(null, false), "b", -1);
+  assert.deepEqual(writes, [["saveProjectOrder", ["b", "a", "c"]]]);
+});
+
 // ── Order editor ───────────────────────────────────────────────────────
 
 const host = (key: string) => key === "other" ? "two" : "one";

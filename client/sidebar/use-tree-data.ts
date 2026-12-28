@@ -4,6 +4,7 @@ import type { PluginAgentSnapshot, PluginWorkspaceSnapshot } from "@getpaseo/plu
 import { worktreeKey } from "../../shared/project-rpc";
 import { buildWorkspaceTree } from "../../shared/workspace-tree";
 import { noProjectKey, worktreeProjectAliases, type ProjectRoot } from "../../shared/tree";
+import { sameStringSet } from "../../shared/sidebar-logic";
 import { compareCreatedAsc, compareCreatedDesc, compareDisplayNameAsc, shareUnchanged } from "../../shared/sidebar-perf";
 import { ROOT } from "../tree/context";
 import type { GitWorktree } from "../worktrees";
@@ -29,7 +30,6 @@ function compareAgents(a: PluginAgentSnapshot, b: PluginAgentSnapshot) {
 // Agent keys include the provider so dispatch shortcuts need no extra host subscription.
 // Keep the directory last because it can itself contain STRUCT_SEP.
 function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Group<R>[], kind: "agent" | "workspace") {
-  const backgroundProjects = new Set<string>();
   const providers = new Map<string, string>();
   const owners = new Map<string, string>();
   const parents = new Map<string, string | null>();
@@ -37,12 +37,6 @@ function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Grou
   const dirs: Array<{ readonly key: string; readonly hostId: string; readonly dir: string }> = [];
   for (const { key, items } of groups) {
     const first = key.indexOf(STRUCT_SEP);
-    // Background groups carry just the host-scoped project key. Never index their
-    // workspace refs, parents or directories as visible tree data.
-    if (kind === "workspace" && first < 0) {
-      if (key) backgroundProjects.add(key);
-      continue;
-    }
     const second = key.indexOf(STRUCT_SEP, first + 1);
     if (first < 0 || second < 0) continue;
     const owner = key.slice(0, first);
@@ -60,7 +54,7 @@ function indexStructure<R extends AgentRef | WorkspaceRef>(groups: readonly Grou
       if (dir) dirs.push({ key: ref.key, hostId: ref.hostId, dir });
     }
   }
-  return { owners, parents, refs, dirs, providers, backgroundProjects };
+  return { owners, parents, refs, dirs, providers };
 }
 
 export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<string, GitWorktree>, groupCreation: boolean) {
@@ -88,10 +82,19 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
   const projects = useProjects({ orderBy: compareDisplayNameAsc });
   const byRoot = useProjects({ groupBy: (pr) => pr.rootPath });
 
-  // Chat-only changes must not restart the workspace layout scan.
+  // The SDK shares unchanged groups. Keep the foreground projection stable even when
+  // background membership replaces the outer query result, so layout scans stay cold.
+  const previousForeground = useRef<readonly Group<WorkspaceRef>[]>([]);
+  const foregroundStructure = useMemo(() => {
+    const next = workspacesStructure.filter(group => group.key.includes(STRUCT_SEP));
+    const previous = previousForeground.current;
+    return previousForeground.current = next.length === previous.length && next.every((group, i) => group === previous[i])
+      ? previous : next;
+  }, [workspacesStructure]);
+  // Chat-only changes must not restart the workspace layout scan either.
   const {
-    owners: rawWorkspaceProject, backgroundProjects, parents: workspaceParentAgent, refs: workspaceRefs, dirs: workspaceDirs,
-  } = useMemo(() => indexStructure(workspacesStructure, "workspace"), [workspacesStructure]);
+    owners: rawWorkspaceProject, parents: workspaceParentAgent, refs: workspaceRefs, dirs: workspaceDirs,
+  } = useMemo(() => indexStructure(foregroundStructure, "workspace"), [foregroundStructure]);
   const {
     owners: agentWorkspace, parents: agentParent, refs: agentRefs, dirs: agentCwds, providers: agentProviders,
   } = useMemo(() => indexStructure(agentsStructure, "agent"), [agentsStructure]);
@@ -134,14 +137,18 @@ export function useTreeData(ownHost: string | null, worktrees: ReadonlyMap<strin
     for (const [ws, pr] of rawWorkspaceProject) owners.set(ws, projectAlias.get(pr) ?? pr);
     return owners;
   }, [rawWorkspaceProject, projectAlias]);
+  const previousBackgroundOnly = useRef<ReadonlySet<string>>(new Set());
   const backgroundOnlyProjects = useMemo(() => {
     // Resolve linked checkouts before subtracting foreground owners. A foreground
     // workspace still counts when idle, pinned elsewhere or filtered out by search.
     const keys = new Set<string>();
-    for (const key of backgroundProjects) keys.add(projectAlias.get(key) ?? key);
+    for (const { key } of workspacesStructure) {
+      if (key && !key.includes(STRUCT_SEP)) keys.add(projectAlias.get(key) ?? key);
+    }
     if (keys.size) for (const key of workspaceProject.values()) keys.delete(key);
-    return keys;
-  }, [backgroundProjects, projectAlias, workspaceProject]);
+    return previousBackgroundOnly.current = sameStringSet(previousBackgroundOnly.current, keys)
+      ? previousBackgroundOnly.current : keys;
+  }, [workspacesStructure, projectAlias, workspaceProject]);
   // Paseo may refresh createdAt on resume. Keep each workspace's first visible root
   // while it is still a root there. Never derive ownership from pins or active tabs.
   const committed = useRef<{ keys: readonly string[]; primary: ReadonlyMap<string, string> } | null>(null);

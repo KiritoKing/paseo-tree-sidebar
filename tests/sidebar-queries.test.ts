@@ -5,6 +5,7 @@ import { visibleProjectBlocks, hiddenKeySet } from "../client/sidebar-visibility
 import { sidebarSettingsSchema } from "../shared/sidebar-settings.ts";
 import { createKeyedStore } from "../client/keyed-store.ts";
 import * as perf from "../shared/sidebar-perf.ts";
+import * as logic from "../shared/sidebar-logic.ts";
 import * as status from "../shared/session-status.ts";
 import * as trees from "../shared/tree.ts";
 import * as workspaces from "../shared/workspace-tree.ts";
@@ -28,6 +29,7 @@ test("adding a child chat leaves workspace indexes and the existing layout scan 
         useProjects: () => [],
       },
       "../../shared/sidebar-perf": perf,
+      "../../shared/sidebar-logic": logic,
       "../../shared/tree": trees,
       "../../shared/workspace-tree": workspaces,
       "../tree/context": { ROOT: "-" },
@@ -74,6 +76,81 @@ test("adding a child chat leaves workspace indexes and the existing layout scan 
   assert.equal(expanded.agentRefs, added.agentRefs);
   assert.equal(expanded.agentWorkspace, added.agentWorkspace);
 });
+
+for (const hideBackgroundOnlyProjects of [true, false]) {
+  test(`background membership churn preserves foreground indexes and layout scans (hide: ${hideBackgroundOnlyProjects})`, t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { react, mount } = createReact();
+    const ref = (key: string, hostId = "local") => ({ key, hostId, id: key });
+    const foreground = Array.from({ length: 175 }, (_, i) => ref("w" + i));
+    const foregroundGroup = { key: "mixed\x1f-\x1f/repo", items: foreground };
+    const bot = ref("bot");
+    let workspaceGroups = [foregroundGroup, { key: "mixed", items: [bot] }];
+    const projects = [ref("mixed"), ref("only"), ref("remote/only", "remote")];
+    const blocks = projects.map(p => ({ projectKey: p.key }));
+    const refs = new Map(projects.map(p => [p.key, p]));
+    const empty: never[] = [];
+    const { useTreeData } = loadClient("client/sidebar/use-tree-data.ts", [], {
+      react,
+      modules: {
+        "@getpaseo/plugin/client": {
+          useAgents: () => empty,
+          useWorkspaces: ({ orderBy }: { orderBy?: unknown }) => orderBy ? foreground : workspaceGroups,
+          useProjects: () => empty,
+        },
+        "../../shared/sidebar-perf": perf,
+        "../../shared/sidebar-logic": logic,
+        "../../shared/tree": trees,
+        "../../shared/workspace-tree": workspaces,
+        "../tree/context": { ROOT: "-" },
+      },
+    });
+    let reads = 0;
+    const workspaceLayout = () => ({
+      focus() {}, close() {},
+      get() { reads++; return { tabs: [] }; },
+    });
+    const { useWorkspaceTabs } = loadClient("client/sidebar/workspace-tabs.ts", [], {
+      react: { ...react, useEffect: react.useMemo },
+      modules: { "../keyed-store": { createKeyedStore, useKeyed: () => undefined } },
+    });
+    const harness = mount(() => {
+      const data = useTreeData("local", new Map(), false);
+      useWorkspaceTabs({ workspaceLayout, ownHost: "local", workspaceRefs: data.workspaceRefs });
+      return { ...data, shown: visibleProjectBlocks(blocks, refs, new Set(), undefined,
+        hideBackgroundOnlyProjects ? data.backgroundOnlyProjects : undefined) };
+    }, null);
+    t.mock.timers.tick(100);
+    const initial = harness.tree();
+    assert.equal(reads, 175);
+    const unchangedForeground = () => {
+      const next = harness.update(null);
+      t.mock.timers.tick(100);
+      assert.equal(reads, 175);
+      assert.equal(next.workspaceRefs, initial.workspaceRefs);
+      assert.equal(next.workspaceProject, initial.workspaceProject);
+      assert.equal(next.workspaceDirs, initial.workspaceDirs);
+      assert.equal(next.ownEntityCwds, initial.ownEntityCwds);
+      assert.equal(next.tree, initial.tree);
+      return next;
+    };
+
+    // SDK group sharing reuses the foreground group when background membership changes.
+    workspaceGroups = [foregroundGroup, { key: "mixed", items: [bot, ref("bot2")] }];
+    assert.equal(unchangedForeground().backgroundOnlyProjects, initial.backgroundOnlyProjects);
+    workspaceGroups = [foregroundGroup];
+    assert.equal(unchangedForeground().backgroundOnlyProjects, initial.backgroundOnlyProjects);
+
+    workspaceGroups = [foregroundGroup, { key: "only", items: [bot] }];
+    const hidden = unchangedForeground();
+    assert.deepEqual([...hidden.backgroundOnlyProjects], ["only"]);
+    assert.deepEqual(hidden.shown, hideBackgroundOnlyProjects ? [blocks[0], blocks[2]] : blocks);
+    workspaceGroups = [foregroundGroup, { key: "only", items: [bot, ref("bot2")] }];
+    assert.equal(unchangedForeground().backgroundOnlyProjects, hidden.backgroundOnlyProjects);
+    workspaceGroups = [foregroundGroup];
+    assert.deepEqual(unchangedForeground().shown, blocks);
+  });
+}
 
 test("the native fallback groups only actionable workspace states before building the index", () => {
   const { react, mount } = createReact();
@@ -193,6 +270,7 @@ function workspaceFixture() {
         useProjects: () => [],
       },
       "../../shared/sidebar-perf": perf,
+      "../../shared/sidebar-logic": logic,
       "../../shared/tree": trees,
       "../../shared/workspace-tree": workspaces,
       "../tree/context": { ROOT: "-" },
@@ -224,7 +302,7 @@ test("background-only projects disappear independently of manual hiding", () => 
   const remote = { ...project("remote/tools", "remote"), id: local.id };
   const mixed = project("proj");
   const empty = project("empty");
-  const projects = [local, remote, mixed, empty];
+  const projects = [local, remote, mixed, empty, project("truly-empty")];
   const refs = new Map(projects.map(p => [p.key, p]));
   const blocks = projects.map(p => ({ projectKey: p.key }));
   const background = { ...rows[2]!, ref: workspace("bot"), project: local, background: true };
@@ -249,4 +327,6 @@ test("background-only projects disappear independently of manual hiding", () => 
   assert.deepEqual(visibleProjectBlocks(blocks, refs, manual, undefined, restored), blocks.slice(1));
   rows.pop();
   assert.deepEqual([...harness.update(null).backgroundOnlyProjects], [local.key]);
+  background.archivingAt = "2026-12-21T00:00:00Z";
+  assert.equal(harness.update(null).backgroundOnlyProjects.size, 0);
 });

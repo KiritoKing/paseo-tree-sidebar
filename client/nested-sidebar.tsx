@@ -810,13 +810,13 @@ export function NestedSidebar(
     canReorderHosts: dragPins && hostSections,
     showPinnedSection: settings.showPinnedSection,
     hosts: hostIds, pinnedHosts, savedHosts: order.hosts, saveHosts: order.saveHosts, moveHostPin: collapse.moveHostPin,
-    blocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
+    blocks, hostOf, rootOf, baseOrder, hiddenRoots, hiddenBackground, pinnedProjectRoots,
     saveProjectOrder: order.save, moveProjectPin: collapse.moveProjectPin,
     rowSiblings, visibleRows, rowBand, saveRowOrder: order.saveNodes, isChatPin, moveLevelPin: collapse.movePin,
     pinGroups: collapse.state.pinGroups, pinMembers, editPinGroups: collapse.editPinGroups, loosePins, moveTopPin: collapse.movePin,
   }), [canDragProjects, canDragSessions, selectionActive, dragPins, hostSections, settings.showPinnedSection, hostIds, pinnedHosts,
     order.hosts, order.saveHosts, order.save, order.saveNodes, collapse.moveHostPin, collapse.moveProjectPin, collapse.movePin,
-    collapse.editPinGroups, collapse.state.pinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, pinnedProjectRoots,
+    collapse.editPinGroups, collapse.state.pinGroups, blocks, hostOf, rootOf, baseOrder, hiddenRoots, hiddenBackground, pinnedProjectRoots,
     rowSiblings, visibleRows, rowBand, isChatPin, pinMembers, loosePins]);
   const {
     scroll, scrollRef, frameRef, listResponder,

@@ -42,7 +42,7 @@ import { createReact, findAll, loadClient, plain, textOf, typeName } from "./hel
 import { sessionContent } from "./helpers/session-presentation.ts";
 import { buildWorkspaceTree, placeConversationPins } from "../shared/workspace-tree.ts";
 import { focusSubtree } from "../shared/subtree-focus.ts";
-import { EMPTY_SIDEBAR_FILTER, filterProjectBlocks } from "../shared/sidebar-logic.ts";
+import { EMPTY_SIDEBAR_FILTER, filterProjectBlocks, sameStringSet } from "../shared/sidebar-logic.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Handler = (input: Any, context?: Any) => Promise<Any>;
@@ -1016,6 +1016,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       react: { ...react, useLayoutEffect: (commit: () => void) => commit() },
       modules: {
         "../../shared/sidebar-perf": sidebarPerf,
+        "../../shared/sidebar-logic": { sameStringSet },
         "../../shared/project-rpc": projectRpc,
         "../../shared/tree": await import("../shared/tree.ts"),
         "../../shared/workspace-tree": await import("../shared/workspace-tree.ts"),
@@ -1076,6 +1077,7 @@ describe("9. First-principles mobile performance invariants (#81)", () => {
       react: { ...react, useLayoutEffect: (commit: () => void) => commit() },
       modules: {
         "../../shared/sidebar-perf": sidebarPerf,
+        "../../shared/sidebar-logic": { sameStringSet },
         "../../shared/project-rpc": projectRpc,
         "../../shared/tree": await import("../shared/tree.ts"),
         "../../shared/workspace-tree": await import("../shared/workspace-tree.ts"),
